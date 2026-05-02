@@ -13,12 +13,14 @@ namespace fs = std::filesystem;
 
 constexpr UINT WM_NOTIFYICON = WM_APP + 1;
 constexpr UINT WM_CONNECTDEVICE = WM_APP + 2;
+constexpr UINT WM_RESTORE_VOLUME = WM_APP + 3;
 
 HINSTANCE g_hInst;
 HWND g_hWnd;
 HWND g_hWndXaml;
 Canvas g_xamlCanvas = nullptr;
 Flyout g_xamlFlyout = nullptr;
+Flyout g_volumeFlyout = nullptr;
 MenuFlyout g_xamlMenu = nullptr;
 FocusState g_menuFocusState = FocusState::Unfocused;
 DevicePicker g_devicePicker = nullptr;
@@ -36,7 +38,15 @@ NOTIFYICONIDENTIFIER g_niid = {
 };
 UINT WM_TASKBAR_CREATED = 0;
 bool g_reconnect = false;
+bool g_runAtStartup = false;
 std::vector<std::wstring> g_lastDevices;
+double g_volume = 0.2;
+bool g_volumeLock = true;
+float g_lastMasterVolume = 0.5f;
+bool g_lastMute = false;
+IAudioEndpointVolume* g_endpointVolume = nullptr;
+// GUID used to tag our own volume changes so the callback ignores them
+static const GUID g_ourVolumeGuid = { 0x9a4b2d1c, 0x3e5f, 0x4a6b, { 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0xa7, 0xb8, 0xc9 } };
 
 #include "Util.hpp"
 #include "I18n.hpp"

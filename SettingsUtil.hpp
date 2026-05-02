@@ -7,6 +7,9 @@ void DefaultSettings()
 {
 	g_reconnect = false;
 	g_lastDevices.clear();
+	g_volume = 0.1;
+	g_volumeLock = true;
+	g_runAtStartup = false;
 }
 
 void LoadSettings()
@@ -33,6 +36,18 @@ void LoadSettings()
 		std::wstring utf16 = Utf8ToUtf16(string);
 		auto jsonObj = JsonObject::Parse(utf16);
 		g_reconnect = jsonObj.Lookup(L"reconnect").GetBoolean();
+		if (jsonObj.HasKey(L"volume"))
+		{
+			g_volume = jsonObj.Lookup(L"volume").GetNumber();
+		}
+		if (jsonObj.HasKey(L"volumeLock"))
+		{
+			g_volumeLock = jsonObj.Lookup(L"volumeLock").GetBoolean();
+		}
+		if (jsonObj.HasKey(L"runAtStartup"))
+		{
+			g_runAtStartup = jsonObj.Lookup(L"runAtStartup").GetBoolean();
+		}
 
 		auto lastDevices = jsonObj.Lookup(L"lastDevices").GetArray();
 		g_lastDevices.reserve(lastDevices.Size());
@@ -51,6 +66,9 @@ void SaveSettings()
 	{
 		JsonObject jsonObj;
 		jsonObj.Insert(L"reconnect", JsonValue::CreateBooleanValue(g_reconnect));
+		jsonObj.Insert(L"volume", JsonValue::CreateNumberValue(g_volume));
+		jsonObj.Insert(L"volumeLock", JsonValue::CreateBooleanValue(g_volumeLock));
+		jsonObj.Insert(L"runAtStartup", JsonValue::CreateBooleanValue(g_runAtStartup));
 
 		JsonArray lastDevices;
 		for (const auto& i : g_audioPlaybackConnections)
