@@ -1,7 +1,27 @@
-#pragma once
+﻿#pragma once
 
 constexpr auto CONFIG_NAME = L"AudioPlaybackConnector.json";
 constexpr auto BUFFER_SIZE = 4096;
+
+// Portable mode: if a config file already sits next to the exe, keep using it.
+// Otherwise store settings under %LOCALAPPDATA% so the app also works from a read-only location (e.g. Program Files).
+fs::path GetConfigPath()
+{
+	auto portable = GetModuleFsPath(g_hInst).remove_filename() / CONFIG_NAME;
+	if (fs::exists(portable))
+		return portable;
+
+	wil::unique_cotaskmem_string appData;
+	if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &appData)))
+	{
+		auto dir = fs::path(appData.get()) / L"AudioPlaybackConnector";
+		std::error_code ec;
+		fs::create_directories(dir, ec);
+		if (!ec)
+			return dir / CONFIG_NAME;
+	}
+	return portable;
+}
 
 void DefaultSettings()
 {
@@ -15,7 +35,7 @@ void LoadSettings()
 	{
 		DefaultSettings();
 
-		wil::unique_hfile hFile(CreateFileW((GetModuleFsPath(g_hInst).remove_filename() / CONFIG_NAME).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+		wil::unique_hfile hFile(CreateFileW(GetConfigPath().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
 		THROW_LAST_ERROR_IF(!hFile);
 
 		std::string string;
@@ -59,13 +79,22 @@ void SaveSettings()
 		}
 		jsonObj.Insert(L"lastDevices", lastDevices);
 
-		wil::unique_hfile hFile(CreateFileW((GetModuleFsPath(g_hInst).remove_filename() / CONFIG_NAME).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-		THROW_LAST_ERROR_IF(!hFile);
+		const auto configPath = GetConfigPath();
+		auto tempPath = configPath;
+		tempPath += L".tmp";
 
 		std::string utf8 = Utf16ToUtf8(jsonObj.Stringify());
-		DWORD written = 0;
-		THROW_IF_WIN32_BOOL_FALSE(WriteFile(hFile.get(), utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr));
-		THROW_HR_IF(E_FAIL, written != utf8.size());
+		{
+			wil::unique_hfile hFile(CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+			THROW_LAST_ERROR_IF(!hFile);
+
+			DWORD written = 0;
+			THROW_IF_WIN32_BOOL_FALSE(WriteFile(hFile.get(), utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr));
+			THROW_HR_IF(E_FAIL, written != utf8.size());
+		}
+
+		// Atomic replace so an interrupted write can't leave a corrupt config.
+		THROW_IF_WIN32_BOOL_FALSE(MoveFileExW(tempPath.c_str(), configPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH));
 	}
 	CATCH_LOG();
 }
