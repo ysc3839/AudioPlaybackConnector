@@ -15,3 +15,10 @@ So I write this app, provide a simple, modern and open-source alternative.
 * Add a bluetooth device in system bluetooth settings. You can right click AudioPlaybackConnector icon in notification area and select "Bluetooth Settings".
 * Click AudioPlaybackConnector icon and select the device you want to connect.
 * Enjoy!
+
+## Notes (this fork)
+
+- Only one instance runs at a time.
+- Settings are stored in `%LOCALAPPDATA%\AudioPlaybackConnector\AudioPlaybackConnector.json`. For portable use, place an `AudioPlaybackConnector.json` next to the exe and it will be used instead.
+- Windows may show a "microphone in use" indicator while a device is connected; this comes from Windows' A2DP connection, not this app.
+- Builds target Visual Studio 2022 (v143).

@@ -20,6 +20,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
 	g_hInst = hInstance;
 
+	// Single instance: a second copy would fight over the tray icon and the saved settings.
+	wil::unique_handle singleInstanceMutex(CreateMutexW(nullptr, FALSE, L"Local\\AudioPlaybackConnector-SingleInstance"));
+	if (singleInstanceMutex && GetLastError() == ERROR_ALREADY_EXISTS)
+		return EXIT_SUCCESS;
+
 	winrt::init_apartment();
 
 	bool supported = false;
@@ -82,8 +87,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 	PostMessageW(g_hWnd, WM_CONNECTDEVICE, 0, 0);
 
 	MSG msg;
-	while (GetMessageW(&msg, nullptr, 0, 0))
+	BOOL gmResult;
+	while ((gmResult = GetMessageW(&msg, nullptr, 0, 0)) != 0)
 	{
+		if (gmResult == -1)
+		{
+			LOG_LAST_ERROR();
+			break;
+		}
+
 		BOOL processed = FALSE;
 		winrt::check_hresult(desktopSourceNative2->PreTranslateMessage(&msg, &processed));
 		if (!processed)
@@ -101,21 +113,21 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	switch (message)
 	{
 	case WM_DESTROY:
-		for (const auto& connection : g_audioPlaybackConnections)
+	{
+		// Save the connected devices first (SaveSettings reads g_audioPlaybackConnections),
+		// then take the map so StateChanged handlers firing during Close() can't invalidate iteration.
+		if (g_reconnect)
+			SaveSettings();
+		auto connections = std::move(g_audioPlaybackConnections);
+		g_audioPlaybackConnections.clear();
+		for (const auto& connection : connections)
 		{
 			connection.second.second.Close();
 			g_devicePicker.SetDisplayStatus(connection.second.first, {}, DevicePickerDisplayStatusOptions::None);
 		}
-		if (g_reconnect)
-		{
+		if (!g_reconnect)
 			SaveSettings();
-			g_audioPlaybackConnections.clear();
-		}
-		else
-		{
-			g_audioPlaybackConnections.clear();
-			SaveSettings();
-		}
+	}
 		Shell_NotifyIconW(NIM_DELETE, &g_nid);
 		PostQuitMessage(0);
 		break;
@@ -291,6 +303,12 @@ void SetupMenu()
 
 winrt::fire_and_forget ConnectDevice(DevicePicker picker, DeviceInformation device)
 {
+	if (g_audioPlaybackConnections.contains(std::wstring(device.Id())))
+	{
+		// Already connected/connecting: don't create a second connection for the same device.
+		co_return;
+	}
+
 	picker.SetDisplayStatus(device, _(L"Connecting"), DevicePickerDisplayStatusOptions::ShowProgress | DevicePickerDisplayStatusOptions::ShowDisconnectButton);
 
 	bool success = false;
@@ -306,13 +324,15 @@ winrt::fire_and_forget ConnectDevice(DevicePicker picker, DeviceInformation devi
 			connection.StateChanged([](const auto& sender, const auto&) {
 				if (sender.State() == AudioPlaybackConnectionState::Closed)
 				{
-					auto it = g_audioPlaybackConnections.find(std::wstring(sender.DeviceId()));
+					// Keep a strong reference: erasing the map entry may drop the last owner of the connection.
+					AudioPlaybackConnection strongSender = sender;
+					auto it = g_audioPlaybackConnections.find(std::wstring(strongSender.DeviceId()));
 					if (it != g_audioPlaybackConnections.end())
 					{
 						g_devicePicker.SetDisplayStatus(it->second.first, {}, DevicePickerDisplayStatusOptions::None);
 						g_audioPlaybackConnections.erase(it);
 					}
-					sender.Close();
+					strongSender.Close();
 				}
 			});
 
@@ -334,7 +354,9 @@ winrt::fire_and_forget ConnectDevice(DevicePicker picker, DeviceInformation devi
 				break;
 			case AudioPlaybackConnectionOpenResultStatus::UnknownFailure:
 				success = false;
-				winrt::throw_hresult(result.ExtendedError());
+				if (FAILED(result.ExtendedError().value))
+					winrt::throw_hresult(result.ExtendedError());
+				errorMessage = _(L"Unknown error");
 				break;
 			}
 		}
@@ -347,20 +369,7 @@ winrt::fire_and_forget ConnectDevice(DevicePicker picker, DeviceInformation devi
 	catch (winrt::hresult_error const& ex)
 	{
 		success = false;
-		errorMessage.resize(64);
-		while (1)
-		{
-			auto result = swprintf(errorMessage.data(), errorMessage.size(), L"%s (0x%08X)", ex.message().c_str(), static_cast<uint32_t>(ex.code()));
-			if (result < 0)
-			{
-				errorMessage.resize(errorMessage.size() * 2);
-			}
-			else
-			{
-				errorMessage.resize(result);
-				break;
-			}
-		}
+		errorMessage = std::format(L"{} (0x{:08X})", std::wstring_view(ex.message()), static_cast<uint32_t>(ex.code()));
 		LOG_CAUGHT_EXCEPTION();
 	}
 
@@ -382,8 +391,16 @@ winrt::fire_and_forget ConnectDevice(DevicePicker picker, DeviceInformation devi
 
 winrt::fire_and_forget ConnectDevice(DevicePicker picker, std::wstring_view deviceId)
 {
-	auto device = co_await DeviceInformation::CreateFromIdAsync(deviceId);
-	ConnectDevice(picker, device);
+	try
+	{
+		auto device = co_await DeviceInformation::CreateFromIdAsync(deviceId);
+		ConnectDevice(picker, device);
+	}
+	catch (winrt::hresult_error const&)
+	{
+		// The saved device may no longer exist (e.g. unpaired).
+		LOG_CAUGHT_EXCEPTION();
+	}
 }
 
 void SetupDevicePicker()

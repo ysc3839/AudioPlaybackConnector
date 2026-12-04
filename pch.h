@@ -18,12 +18,15 @@
 #include <shobjidl_core.h>
 #include <d2d1_3.h>
 #include <shlwapi.h>
+#include <shlobj.h>
 
 // C++ RunTime Header Files
 #include <cstdlib>
 #include <cstdint>
 #include <unordered_map>
 #include <filesystem>
+#include <format>
+#include <string_view>
 
 // wil
 #ifndef _DEBUG
@@ -32,6 +35,7 @@
 
 #include <wil/common.h>
 #include <wil/result.h>
+#include <wil/resource.h>
 #include <wil/cppwinrt.h>
 
 // C++/WinRT
